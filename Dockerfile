@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get update && apt-get install -y --no-install-recommends gh nodejs npm \
     && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g @fission-ai/openspec@latest
+RUN npm install -g @fission-ai/openspec@latest opencode-ai@latest
 
 WORKDIR /app
 

@@ -1,11 +1,9 @@
 [project]
 name = "issue-agents"
 version = "0.1.0"
-description = "Automated GitHub issue → OpenSpec → PR workflow using Claude agents"
+description = "Automated GitHub issue → OpenSpec → PR workflow driven by opencode"
 requires-python = ">=3.12"
-dependencies = [
-    "anthropic>=0.92.0",
-]
+dependencies = []
 
 [tool.setuptools.packages.find]
 where = ["."]

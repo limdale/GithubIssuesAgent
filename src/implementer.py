@@ -1,13 +1,12 @@
-from anthropic import Anthropic
+import subprocess
 
-from .agent_runner import run_agent
 from .config import Config
 from .github import Issue
 
 
-SYSTEM_PROMPT = """You are an implementation agent. Your job: implement an OpenSpec change proposal that was drafted on a branch, then open a draft PR.
+PROMPT_TEMPLATE = """You are an implementation agent. Implement the OpenSpec change proposal drafted on the current branch, then open a draft PR.
 
-You have shell + file tools. The repository is at {repo_path} and the spec branch `{branch}` is already checked out.
+The repository is at your current working directory. The spec branch `{branch}` is already checked out.
 
 Do exactly this:
 1. Read the OpenSpec change proposal on this branch (proposal.md, tasks.md, spec deltas). Understand what needs to be built.
@@ -18,32 +17,43 @@ Do exactly this:
 6. Open a DRAFT PR with `gh pr create --draft --title "..." --body "..."`. The body must include `Closes #{issue_number}`.
 7. Reply with exactly the PR URL on its own line, prefixed with `PR: `.
 
-If anything fails and you cannot recover, reply with `FAILED: <reason>` and stop."""
+If anything fails and you cannot recover, reply with `FAILED: <reason>` and stop.
 
-
-USER_TEMPLATE = """Implement the spec on branch `{branch}` for issue #{number}: {title}"""
+Issue #{number}: {title}
+"""
 
 
 def run(cfg: Config, repo_path: str, issue: Issue, branch: str) -> str:
-    client = Anthropic(api_key=cfg.anthropic_api_key, timeout=3600)
-
-    final_text = run_agent(
-        client=client,
-        model=cfg.implementer_model,
-        effort=cfg.implementer_effort,
-        max_tokens=64000,
-        system=SYSTEM_PROMPT.format(
-            repo_path=repo_path, branch=branch, issue_number=issue.number
-        ),
-        user_message=USER_TEMPLATE.format(
-            branch=branch, number=issue.number, title=issue.title
-        ),
+    prompt = PROMPT_TEMPLATE.format(
+        branch=branch,
+        issue_number=issue.number,
+        number=issue.number,
+        title=issue.title,
     )
 
-    for line in final_text.splitlines():
+    result = subprocess.run(
+        [
+            "opencode", "run", prompt,
+            "--auto",
+            "--model", cfg.implementer_model,
+        ],
+        cwd=repo_path,
+        capture_output=True,
+        text=True,
+        timeout=3600,
+    )
+
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"opencode exited {result.returncode}\n"
+            f"--- stdout ---\n{result.stdout}\n"
+            f"--- stderr ---\n{result.stderr}"
+        )
+
+    for line in result.stdout.splitlines():
         if line.startswith("PR: "):
             return line.removeprefix("PR: ").strip()
         if line.startswith("FAILED: "):
             raise RuntimeError(f"implementer failed: {line.removeprefix('FAILED: ')}")
 
-    raise RuntimeError(f"implementer did not report a PR URL; last text:\n{final_text}")
+    raise RuntimeError(f"implementer did not report a PR URL; output:\n{result.stdout}")

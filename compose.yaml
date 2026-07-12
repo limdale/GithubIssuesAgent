@@ -3,3 +3,8 @@ services:
     build: .
     image: issue-agents:latest
     env_file: .env
+    volumes:
+      # Mount host's opencode auth so the container inherits your Zen/Go login.
+      # Run `opencode auth login --provider opencode-go` on the host once
+      # before first use to populate ~/.local/share/opencode/auth.json.
+      - ~/.local/share/opencode:/root/.local/share/opencode:ro
