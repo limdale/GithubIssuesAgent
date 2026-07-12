@@ -35,6 +35,20 @@ def _clone_repo(cfg: Config) -> str:
     return str(work)
 
 
+def _push_branch(repo_path: str, branch: str) -> None:
+    print(f"[checker] pushing branch {branch} to origin", flush=True)
+    result = subprocess.run(
+        ["git", "-C", repo_path, "push", "-u", "origin", branch],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git push failed (exit {result.returncode})\n"
+            f"--- stdout ---\n{result.stdout}\n"
+            f"--- stderr ---\n{result.stderr}"
+        )
+
+
 def _process(cfg: Config, issue: github.Issue) -> None:
     fresh = github.get_issue(cfg.repo, issue.number)
     if STATE_LABELS & set(fresh.labels):
@@ -45,6 +59,7 @@ def _process(cfg: Config, issue: github.Issue) -> None:
     try:
         repo_path = _clone_repo(cfg)
         branch = spec_writer.run(cfg, repo_path, issue)
+        _push_branch(repo_path, branch)
         pr_url = implementer.run(cfg, repo_path, issue, branch)
         github.transition_label(cfg.repo, issue.number, LABEL_PROCESSING, LABEL_PR_OPENED)
         github.comment(cfg.repo, issue.number, f"Opened draft PR: {pr_url}")

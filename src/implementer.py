@@ -1,5 +1,4 @@
-import subprocess
-
+from ._opencode import run_opencode
 from .config import Config
 from .github import Issue
 
@@ -31,29 +30,19 @@ def run(cfg: Config, repo_path: str, issue: Issue, branch: str) -> str:
         title=issue.title,
     )
 
-    result = subprocess.run(
-        [
-            "opencode", "run", prompt,
-            "--auto",
-            "--model", cfg.implementer_model,
-        ],
+    stdout = run_opencode(
+        agent="implementer",
+        model=cfg.implementer_model,
+        prompt=prompt,
         cwd=repo_path,
-        capture_output=True,
-        text=True,
-        timeout=3600,
     )
 
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"opencode exited {result.returncode}\n"
-            f"--- stdout ---\n{result.stdout}\n"
-            f"--- stderr ---\n{result.stderr}"
-        )
-
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         if line.startswith("PR: "):
-            return line.removeprefix("PR: ").strip()
+            pr_url = line.removeprefix("PR: ").strip()
+            print(f"[implementer] resolved PR: {pr_url}", flush=True)
+            return pr_url
         if line.startswith("FAILED: "):
-            raise RuntimeError(f"implementer failed: {line.removeprefix('FAILED: ')}")
+            raise RuntimeError(f"implementer: {line.removeprefix('FAILED: ')}")
 
-    raise RuntimeError(f"implementer did not report a PR URL; output:\n{result.stdout}")
+    raise RuntimeError(f"implementer: did not report a PR URL; output:\n{stdout}")

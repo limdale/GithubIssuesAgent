@@ -10,7 +10,7 @@ class Config:
     git_author_email: str
     spec_writer_model: str
     implementer_model: str
-    work_dir: str = "/tmp/agent-work"
+    work_dir: str = "tmp/repo"
 
     @classmethod
     def from_env(cls) -> "Config":

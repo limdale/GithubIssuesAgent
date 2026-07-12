@@ -1,5 +1,4 @@
-import subprocess
-
+from ._opencode import run_opencode
 from .config import Config
 from .github import Issue
 
@@ -14,8 +13,9 @@ Do exactly this:
 3. Fill in the proposal files (proposal.md, tasks.md, spec deltas) based on the issue. Be concrete but not exhaustive — the implementer agent will read this next.
 4. Run `openspec validate <change-name>` and fix any errors.
 5. Commit with message: `spec: draft change for #{issue_number}`.
-6. Push the branch to origin.
-7. Reply with exactly the branch name on its own line, prefixed with `BRANCH: `.
+6. Reply with exactly the branch name on its own line, prefixed with `BRANCH: `.
+
+Do NOT push. The orchestrator handles pushing after you finish.
 
 If anything fails and you cannot recover, reply with `FAILED: <reason>` and stop.
 
@@ -33,29 +33,19 @@ def run(cfg: Config, repo_path: str, issue: Issue) -> str:
         body=issue.body,
     )
 
-    result = subprocess.run(
-        [
-            "opencode", "run", prompt,
-            "--auto",
-            "--model", cfg.spec_writer_model,
-        ],
+    stdout = run_opencode(
+        agent="spec_writer",
+        model=cfg.spec_writer_model,
+        prompt=prompt,
         cwd=repo_path,
-        capture_output=True,
-        text=True,
-        timeout=3600,
     )
 
-    if result.returncode != 0:
-        raise RuntimeError(
-            f"opencode exited {result.returncode}\n"
-            f"--- stdout ---\n{result.stdout}\n"
-            f"--- stderr ---\n{result.stderr}"
-        )
-
-    for line in result.stdout.splitlines():
+    for line in stdout.splitlines():
         if line.startswith("BRANCH: "):
-            return line.removeprefix("BRANCH: ").strip()
+            branch = line.removeprefix("BRANCH: ").strip()
+            print(f"[spec_writer] resolved branch: {branch}", flush=True)
+            return branch
         if line.startswith("FAILED: "):
-            raise RuntimeError(f"spec-writer failed: {line.removeprefix('FAILED: ')}")
+            raise RuntimeError(f"spec_writer: {line.removeprefix('FAILED: ')}")
 
-    raise RuntimeError(f"spec-writer did not report a branch; output:\n{result.stdout}")
+    raise RuntimeError(f"spec_writer: did not report a branch; output:\n{stdout}")
