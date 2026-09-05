@@ -1,74 +1,63 @@
 import os
-import shutil
 import subprocess
 import sys
 import traceback
-from pathlib import Path
+from datetime import datetime
 
-from . import github, spec_writer, implementer
+from . import github
 from .config import Config
-from .filter import select_issues
 from .github import (
-    LABEL_PROCESSING, LABEL_PR_OPENED, LABEL_FAILED, STATE_LABELS,
+    LABEL_FAILED, LABEL_IMPLEMENT_READY, LABEL_PROCESSING, LABEL_PR_OPENED,
+    LABEL_SPEC_DONE, LABEL_SPEC_READY,
 )
 
 
-def _clone_repo(cfg: Config) -> str:
-    """Clone the repo into a fresh work dir and return the path."""
-    work = Path(cfg.work_dir)
-    if work.exists():
-        shutil.rmtree(work)
-    work.mkdir(parents=True)
+def _spawn(module: str, issue_number: int) -> None:
+    """Run `python -m <module> <issue_number>` in a fresh subprocess.
 
-    subprocess.run(
-        ["gh", "repo", "clone", cfg.repo, str(work)],
-        check=True, capture_output=True,
-    )
-    subprocess.run(
-        ["git", "-C", str(work), "config", "user.name", cfg.git_author_name],
-        check=True,
-    )
-    subprocess.run(
-        ["git", "-C", str(work), "config", "user.email", cfg.git_author_email],
-        check=True,
-    )
-    return str(work)
-
-
-def _push_branch(repo_path: str, branch: str) -> None:
-    print(f"[checker] pushing branch {branch} to origin", flush=True)
+    Streams the child's stdout/stderr directly to ours. Raises on non-zero exit.
+    """
+    print(f"[checker] spawning {module} for issue #{issue_number}", flush=True)
     result = subprocess.run(
-        ["git", "-C", repo_path, "push", "-u", "origin", branch],
-        capture_output=True, text=True,
+        [sys.executable, "-m", module, str(issue_number)],
+        check=False,
     )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"git push failed (exit {result.returncode})\n"
-            f"--- stdout ---\n{result.stdout}\n"
-            f"--- stderr ---\n{result.stderr}"
-        )
+        raise RuntimeError(f"{module} exited {result.returncode}")
 
 
-def _process(cfg: Config, issue: github.Issue) -> None:
+def _dispatch(
+    cfg: Config,
+    issue: github.Issue,
+    module: str,
+    trigger_label: str,
+    success_label: str,
+) -> None:
+    """Run one subagent, managing labels around it.
+
+    On success: remove trigger, transition processing → success terminal.
+    On failure: leave trigger in place, transition processing → failed, comment
+    traceback on the issue. Developer clears agent-failed to retry.
+    """
     fresh = github.get_issue(cfg.repo, issue.number)
-    if STATE_LABELS & set(fresh.labels):
-        print(f"issue #{issue.number} already has a state label; skipping")
+    if LABEL_PROCESSING in fresh.labels:
+        print(f"issue #{issue.number}: already processing; skipping")
+        return
+    if LABEL_FAILED in fresh.labels:
+        print(f"issue #{issue.number}: agent-failed set; clear it to retry")
         return
 
     github.add_label(cfg.repo, issue.number, LABEL_PROCESSING)
     try:
-        repo_path = _clone_repo(cfg)
-        branch = spec_writer.run(cfg, repo_path, issue)
-        _push_branch(repo_path, branch)
-        pr_url = implementer.run(cfg, repo_path, issue, branch)
-        github.transition_label(cfg.repo, issue.number, LABEL_PROCESSING, LABEL_PR_OPENED)
-        github.comment(cfg.repo, issue.number, f"Opened draft PR: {pr_url}")
+        _spawn(module, issue.number)
+        github.remove_label(cfg.repo, issue.number, trigger_label)
+        github.transition_label(cfg.repo, issue.number, LABEL_PROCESSING, success_label)
     except Exception as e:
         tb = traceback.format_exc()
         github.transition_label(cfg.repo, issue.number, LABEL_PROCESSING, LABEL_FAILED)
         github.comment(
             cfg.repo, issue.number,
-            f"Agent processing failed:\n\n```\n{e}\n```\n\n<details><summary>trace</summary>\n\n```\n{tb}\n```\n</details>",
+            f"{module} failed:\n\n```\n{e}\n```\n\n<details><summary>trace</summary>\n\n```\n{tb}\n```\n</details>",
         )
 
 
@@ -77,15 +66,22 @@ def main() -> int:
     os.environ["GH_TOKEN"] = cfg.gh_token
 
     github.ensure_labels_exist(cfg.repo)
-    issues = select_issues(github.list_open_issues(cfg.repo))
-    if not issues:
-        print("no new issues")
-        return 0
+    issues = github.list_open_issues(cfg.repo)
 
-    print(f"processing {len(issues)} issue(s)")
+    dispatched = 0
     for issue in issues:
-        print(f"--- issue #{issue.number}: {issue.title}")
-        _process(cfg, issue)
+        if LABEL_SPEC_READY in issue.labels:
+            print(f"--- issue #{issue.number}: {issue.title} (spec-ready)")
+            _dispatch(cfg, issue, "src.spec_writer", LABEL_SPEC_READY, LABEL_SPEC_DONE)
+            dispatched += 1
+        if LABEL_IMPLEMENT_READY in issue.labels:
+            print(f"--- issue #{issue.number}: {issue.title} (implement-ready)")
+            _dispatch(cfg, issue, "src.implementer", LABEL_IMPLEMENT_READY, LABEL_PR_OPENED)
+            dispatched += 1
+
+    if dispatched == 0:
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        print(f"[{ts}] no new GitHub issues tagged spec-ready or implement-ready to process")
     return 0
 
 

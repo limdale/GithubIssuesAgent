@@ -1,3 +1,8 @@
+import argparse
+import os
+import sys
+
+from . import github, repo
 from ._opencode import run_opencode
 from .config import Config
 from .github import Issue
@@ -46,3 +51,35 @@ def run(cfg: Config, repo_path: str, issue: Issue, branch: str) -> str:
             raise RuntimeError(f"implementer: {line.removeprefix('FAILED: ')}")
 
     raise RuntimeError(f"implementer: did not report a PR URL; output:\n{stdout}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run implementer on a single issue, standalone."
+    )
+    parser.add_argument("issue_number", type=int, help="GitHub issue number")
+    parser.add_argument(
+        "--branch",
+        help="Spec branch to implement on. Defaults to agent/issue-<N>-spec.",
+    )
+    parser.add_argument(
+        "--repo-path",
+        help="Use an existing clone at this path instead of cloning fresh.",
+    )
+    args = parser.parse_args()
+
+    cfg = Config.from_env()
+    os.environ["GH_TOKEN"] = cfg.gh_token
+
+    issue = github.get_issue(cfg.repo, args.issue_number)
+    branch = args.branch or f"agent/issue-{args.issue_number}-spec"
+    repo_path = args.repo_path or repo.clone_repo(cfg)
+    repo.checkout_branch(repo_path, branch)
+
+    pr_url = run(cfg, repo_path, issue, branch)
+    print(f"PR: {pr_url}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

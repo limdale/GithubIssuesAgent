@@ -1,3 +1,8 @@
+import argparse
+import os
+import sys
+
+from . import github, repo
 from ._opencode import run_opencode
 from .config import Config
 from .github import Issue
@@ -49,3 +54,49 @@ def run(cfg: Config, repo_path: str, issue: Issue) -> str:
             raise RuntimeError(f"spec_writer: {line.removeprefix('FAILED: ')}")
 
     raise RuntimeError(f"spec_writer: did not report a branch; output:\n{stdout}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run spec_writer on a single issue, standalone."
+    )
+    parser.add_argument("issue_number", type=int, help="GitHub issue number")
+    parser.add_argument(
+        "--repo-path",
+        help="Use an existing clone at this path instead of cloning fresh.",
+    )
+    parser.add_argument(
+        "--no-push",
+        action="store_true",
+        help="Skip pushing the resulting branch to origin (leaves it local-only).",
+    )
+    args = parser.parse_args()
+
+    cfg = Config.from_env()
+    os.environ["GH_TOKEN"] = cfg.gh_token
+
+    issue = github.get_issue(cfg.repo, args.issue_number)
+    repo_path = args.repo_path or repo.clone_repo(cfg)
+
+    branch = run(cfg, repo_path, issue)
+
+    if args.no_push:
+        print(f"[spec_writer] --no-push set; branch {branch} stays local", flush=True)
+    else:
+        repo.push_branch(repo_path, branch)
+        sha = repo.get_head_sha(repo_path)
+        body = (
+            f"Spec drafted on branch [`{branch}`]"
+            f"(https://github.com/{cfg.repo}/tree/{branch}).\n\n"
+            f"Commit: [`{sha[:7]}`]"
+            f"(https://github.com/{cfg.repo}/commit/{sha})"
+        )
+        github.comment(cfg.repo, issue.number, body)
+        print(f"[spec_writer] posted spec links on issue #{issue.number}", flush=True)
+
+    print(f"BRANCH: {branch}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

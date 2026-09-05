@@ -3,10 +3,17 @@ import subprocess
 from dataclasses import dataclass
 
 
+# Triggers — developer applies these to request work.
+LABEL_SPEC_READY = "spec-ready"
+LABEL_IMPLEMENT_READY = "implement-ready"
+
+# Lock — set while a subagent is running against this issue.
 LABEL_PROCESSING = "agent-processing"
+
+# Terminal states.
+LABEL_SPEC_DONE = "agent-spec-done"
 LABEL_PR_OPENED = "agent-pr-opened"
 LABEL_FAILED = "agent-failed"
-STATE_LABELS = {LABEL_PROCESSING, LABEL_PR_OPENED, LABEL_FAILED}
 
 
 @dataclass(frozen=True)
@@ -81,11 +88,14 @@ def comment(repo: str, issue_number: int, body: str) -> None:
 
 
 def ensure_labels_exist(repo: str) -> None:
-    """Create the agent-* labels if they don't exist. Safe to call every tick."""
+    """Create the trigger/state labels if they don't exist. Safe every tick."""
     for label, color, desc in [
-        (LABEL_PROCESSING, "fbca04", "Being processed by the issue agent"),
-        (LABEL_PR_OPENED, "0e8a16", "PR opened by the issue agent"),
-        (LABEL_FAILED, "b60205", "Issue agent failed to process this issue"),
+        (LABEL_SPEC_READY, "0075ca", "Request the spec-writer subagent"),
+        (LABEL_IMPLEMENT_READY, "d876e3", "Request the implementer subagent"),
+        (LABEL_PROCESSING, "fbca04", "A subagent is currently working on this issue"),
+        (LABEL_SPEC_DONE, "c2e0c6", "Spec-writer completed successfully"),
+        (LABEL_PR_OPENED, "0e8a16", "Implementer opened a PR for this issue"),
+        (LABEL_FAILED, "b60205", "Subagent failed — clear this label to retry"),
     ]:
         _gh(
             "label", "create", label,
